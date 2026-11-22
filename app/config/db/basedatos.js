@@ -12,7 +12,8 @@ export const pool = createPool({
     password: config.db.password,
     host: config.db.host,
     port: config.db.port,
-    database: config.db.database
+    database: config.db.database,
+    charset: "utf8mb4_unicode_ci"
 });
 
 // Nota: Puedes importar "pool" en tus controladores para realizar consultas

@@ -1,9 +1,12 @@
-services:
-  foodexpress-backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: foodexpress-backend
-    ports:
-      - "3000:3000"
-    restart: unless-stopped
+# ==========================================================
+# Este archivo se conserva por compatibilidad.
+# El docker-compose oficial de TODA la plataforma (MySQL +
+# backend + frontend con Nginx) está en la raíz del proyecto:
+#
+#   ../docker-compose.yml
+#
+# Puedes levantar la solución completa desde esta carpeta con:
+#   docker compose up -d --build
+# ==========================================================
+include:
+  - ../docker-compose.yml

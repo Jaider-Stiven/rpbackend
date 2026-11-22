@@ -1,32 +1,30 @@
 import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
 import { pool } from "../config/db/basedatos.js";
 import config from "../config/enviroments/index.js";
 
 // ==========================================
-// CONTROLADOR: REGISTRO DE USUARIOS (MYSQL)
+// CONTROLADOR: REGISTRO DE USUARIOS (MYSQL + BCRYPT)
 // ==========================================
 /**
- * Registra un nuevo usuario en la base de datos MySQL 'foodexpressdb'.
+ * Registra un nuevo usuario cliente en la base de datos MySQL.
  * POST /api/register
  */
 export const registrarUsuario = async (req, res) => {
     try {
-        // Acepta tanto "usuario" / "contraseña" (según la evidencia)
-        // como "username" / "password" (estándar de API) para mayor flexibilidad.
         const usuario = req.body.usuario || req.body.username;
         const contrasena = req.body.contraseña || req.body.contrasena || req.body.password;
 
-        // 1. Validar que no se envíen campos vacíos
+        // 1. Validar campos obligatorios
         if (!usuario || !contrasena) {
             return res.status(400).json({
                 error: "Error: El usuario y la contraseña son obligatorios para el registro."
             });
         }
 
-        // 2. Verificar si el usuario ya está registrado en la base de datos
-        // Ejecutamos una consulta SELECT buscando coincidencia del nombre de usuario
+        // 2. Verificar si el usuario ya está registrado
         const [usuariosExistentes] = await pool.query(
-            "SELECT * FROM usuarios WHERE usuario = ?",
+            "SELECT id FROM usuarios WHERE usuario = ?",
             [usuario.trim()]
         );
 
@@ -36,14 +34,15 @@ export const registrarUsuario = async (req, res) => {
             });
         }
 
-        // 3. Registrar el nuevo usuario en MySQL
-        // Nota: La columna en tu phpMyAdmin se llama 'contraseña' (con ñ)
+        // 3. Hashear la contraseña con bcrypt (10 rondas de sal)
+        const hash = await bcrypt.hash(contrasena, 10);
+
+        // 4. Insertar usuario con rol "cliente" por defecto y contraseña hasheada
         const [result] = await pool.query(
-            "INSERT INTO usuarios (usuario, contraseña) VALUES (?, ?)",
-            [usuario.trim(), contrasena]
+            "INSERT INTO usuarios (usuario, contraseña, rol) VALUES (?, ?, 'cliente')",
+            [usuario.trim(), hash]
         );
 
-        // 4. Retornar mensaje de éxito de manera satisfactoria
         return res.status(201).json({
             mensaje: "Usuario registrado de manera satisfactoria en FoodExpress",
             usuario: usuario.trim()
@@ -58,52 +57,58 @@ export const registrarUsuario = async (req, res) => {
 
 
 // ==========================================
-// CONTROLADOR: INICIO DE SESIÓN (LOGIN MYSQL)
+// CONTROLADOR: INICIO DE SESIÓN (LOGIN + BCRYPT + ROL EN JWT)
 // ==========================================
 /**
- * Autentica a un cliente de FoodExpress utilizando la base de datos MySQL.
+ * Autentica a un usuario y devuelve un JWT con su rol incluido.
  * POST /api/login
  */
 export const loginUsuario = async (req, res) => {
     try {
-        // Acepta tanto "usuario" / "contraseña" como "username" / "password"
         const usuario = req.body.usuario || req.body.username;
         const contrasena = req.body.contraseña || req.body.contrasena || req.body.password;
 
-        // 1. Validar que no se envíen campos vacíos
+        // 1. Validar campos obligatorios
         if (!usuario || !contrasena) {
             return res.status(400).json({
                 error: "Debe ingresar usuario y contraseña para iniciar sesión."
             });
         }
 
-        // 2. Buscar al usuario y verificar credenciales directamente en MySQL
-        // Hacemos un SELECT comparando el usuario y la contraseña
+        // 2. Buscar usuario por nombre (sin comparar contraseña en SQL)
         const [rows] = await pool.query(
-            "SELECT * FROM usuarios WHERE usuario = ? AND contraseña = ?",
-            [usuario.trim(), contrasena]
+            "SELECT * FROM usuarios WHERE usuario = ?",
+            [usuario.trim()]
         );
 
-        // 3. Si no hay registros coincidentes, la autenticación falló
         if (rows.length === 0) {
-            // Requisito del caso: "en caso contrario, debe devolver error en la autenticación."
-            return res.status(401).json({
-                error: "error en la autenticación"
-            });
+            return res.status(401).json({ error: "error en la autenticación" });
         }
 
-        // 4. Si coincide, generar el token JWT
         const usuarioData = rows[0];
+
+        // 3. Verificar contraseña con bcrypt
+        const esValida = await bcrypt.compare(contrasena, usuarioData.contraseña);
+        if (!esValida) {
+            return res.status(401).json({ error: "error en la autenticación" });
+        }
+
+        // 4. Generar JWT incluyendo el rol del usuario
         const token = jwt.sign(
-            { id: usuarioData.id, usuario: usuarioData.usuario },
+            {
+                id: usuarioData.id,
+                usuario: usuarioData.usuario,
+                rol: usuarioData.rol
+            },
             config.jwt.secret,
             { expiresIn: config.jwt.expiresIn }
         );
 
-        // 5. Retornar mensaje de éxito y el token de autenticación
+        // 5. Respuesta exitosa con rol para que el frontend enrute correctamente
         return res.status(200).json({
             mensaje: "autenticación satisfactoria",
             usuario: usuarioData.usuario,
+            rol: usuarioData.rol,
             token: token
         });
 

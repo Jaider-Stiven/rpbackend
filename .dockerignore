@@ -1,0 +1,13 @@
+node_modules
+npm-debug.log*
+.git
+.gitignore
+test
+README.md
+enlace_repositorio.txt
+docker-compose.yml
+Dockerfile
+.dockerignore
+
+# Las credenciales se inyectan desde docker-compose / variables de entorno
+**/*.env
