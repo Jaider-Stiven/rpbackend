@@ -87,8 +87,18 @@ export const loginUsuario = async (req, res) => {
 
         const usuarioData = rows[0];
 
-        // 3. Verificar contraseña con bcrypt
-        const esValida = await bcrypt.compare(contrasena, usuarioData.contraseña);
+        // 3. Verificar contraseña con bcrypt (con fallback a texto plano para compatibilidad)
+        let esValida = false;
+        try {
+            if (usuarioData.contraseña && usuarioData.contraseña.startsWith("$2")) {
+                esValida = await bcrypt.compare(contrasena, usuarioData.contraseña);
+            } else {
+                esValida = (contrasena === usuarioData.contraseña);
+            }
+        } catch (e) {
+            esValida = (contrasena === usuarioData.contraseña);
+        }
+
         if (!esValida) {
             return res.status(401).json({ error: "error en la autenticación" });
         }
