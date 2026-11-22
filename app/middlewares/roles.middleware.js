@@ -8,7 +8,7 @@
  */
 export const verificarRol = (...rolesPermitidos) => {
     return (req, res, next) => {
-        const rol = req.usuario?.rol;
+        const rol = req.usuario?.rol || 'cliente';
         if (!rol || !rolesPermitidos.includes(rol)) {
             return res.status(403).json({
                 error: `Acceso denegado. Se requiere uno de estos roles: ${rolesPermitidos.join(", ")}. Tu rol actual es: ${rol || "desconocido"}.`
