@@ -145,3 +145,28 @@ export const actualizarEstadoPedido = async (req, res) => {
         return res.status(500).json({ error: "Error al actualizar estado: " + error.message });
     }
 };
+
+// ==========================================
+// 5. DELETE: ELIMINAR UN PEDIDO (admin)
+// ==========================================
+/**
+ * Elimina un pedido por ID (solo administrador).
+ * DELETE /api/pedidos/:id
+ */
+export const eliminarPedido = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const [rows] = await pool.query("SELECT id FROM pedidos WHERE id = ?", [id]);
+        if (rows.length === 0) {
+            return res.status(404).json({ error: "Pedido no encontrado." });
+        }
+
+        await pool.query("DELETE FROM pedidos WHERE id = ?", [id]);
+
+        return res.status(200).json({
+            mensaje: `Pedido #${id} eliminado correctamente.`
+        });
+    } catch (error) {
+        return res.status(500).json({ error: "Error al eliminar pedido: " + error.message });
+    }
+};

@@ -3,7 +3,8 @@ import {
     crearPedido,
     obtenerPedidos,
     obtenerMisPedidos,
-    actualizarEstadoPedido
+    actualizarEstadoPedido,
+    eliminarPedido
 } from "../controllers/pedidos.controllers.js";
 import { verificarToken } from "../middlewares/auth.middleware.js";
 import { verificarRol } from "../middlewares/roles.middleware.js";
@@ -24,5 +25,8 @@ route.get("/", verificarRol("cocina", "admin"), obtenerPedidos);
 
 // Cocina / Admin: cambiar estado de un pedido
 route.put("/:id/estado", verificarRol("cocina", "admin"), actualizarEstadoPedido);
+
+// Admin: eliminar pedido
+route.delete("/:id", verificarRol("admin"), eliminarPedido);
 
 export default route;

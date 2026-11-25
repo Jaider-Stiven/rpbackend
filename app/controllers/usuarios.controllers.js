@@ -1,11 +1,14 @@
+import bcrypt from "bcryptjs";
 import { pool } from "../config/db/basedatos.js";
+
+const ROLES_VALIDOS = ["cliente", "cocina", "admin"];
 
 // ==========================================
 // 1. GET: OBTENER TODOS LOS USUARIOS
 // ==========================================
 export const obtenerUsuarios = async (req, res) => {
     try {
-        const [rows] = await pool.query("SELECT id, usuario FROM usuarios");
+        const [rows] = await pool.query("SELECT id, usuario, rol FROM usuarios ORDER BY id DESC");
         return res.status(200).json(rows);
     } catch (error) {
         return res.status(500).json({
@@ -20,7 +23,7 @@ export const obtenerUsuarios = async (req, res) => {
 export const obtenerUsuarioPorId = async (req, res) => {
     try {
         const { id } = req.params;
-        const [rows] = await pool.query("SELECT id, usuario FROM usuarios WHERE id = ?", [id]);
+        const [rows] = await pool.query("SELECT id, usuario, rol FROM usuarios WHERE id = ?", [id]);
         
         if (rows.length === 0) {
             return res.status(404).json({
@@ -37,12 +40,13 @@ export const obtenerUsuarioPorId = async (req, res) => {
 };
 
 // ==========================================
-// 3. POST: CREAR UN NUEVO USUARIO
+// 3. POST: CREAR UN NUEVO USUARIO (CON ROL Y BCRYPT)
 // ==========================================
 export const crearUsuario = async (req, res) => {
     try {
         const usuario = req.body.usuario || req.body.username;
         const contrasena = req.body.contraseña || req.body.contrasena || req.body.password;
+        const rol = (req.body.rol || "cliente").trim().toLowerCase();
 
         if (!usuario || !contrasena) {
             return res.status(400).json({
@@ -50,24 +54,33 @@ export const crearUsuario = async (req, res) => {
             });
         }
 
+        if (!ROLES_VALIDOS.includes(rol)) {
+            return res.status(400).json({
+                error: `Rol inválido. Debe ser uno de: ${ROLES_VALIDOS.join(", ")}.`
+            });
+        }
+
         // Verificar duplicados
-        const [existente] = await pool.query("SELECT * FROM usuarios WHERE usuario = ?", [usuario.trim()]);
+        const [existente] = await pool.query("SELECT id FROM usuarios WHERE usuario = ?", [usuario.trim()]);
         if (existente.length > 0) {
             return res.status(400).json({
                 error: "El nombre de usuario ya está registrado."
             });
         }
 
+        const hash = await bcrypt.hash(contrasena, 10);
+
         // Insertar usuario
         const [result] = await pool.query(
-            "INSERT INTO usuarios (usuario, contraseña) VALUES (?, ?)",
-            [usuario.trim(), contrasena]
+            "INSERT INTO usuarios (usuario, contraseña, rol) VALUES (?, ?, ?)",
+            [usuario.trim(), hash, rol]
         );
 
         return res.status(201).json({
             mensaje: "Usuario creado exitosamente",
             id: result.insertId,
-            usuario: usuario.trim()
+            usuario: usuario.trim(),
+            rol
         });
     } catch (error) {
         return res.status(500).json({
@@ -84,28 +97,33 @@ export const actualizarUsuario = async (req, res) => {
         const { id } = req.params;
         const usuario = req.body.usuario || req.body.username;
         const contrasena = req.body.contraseña || req.body.contrasena || req.body.password;
+        const rol = req.body.rol ? req.body.rol.trim().toLowerCase() : undefined;
 
-        if (!usuario && !contrasena) {
+        if (!usuario && !contrasena && !rol) {
             return res.status(400).json({
-                error: "Debe proporcionar al menos un campo a actualizar (usuario o contraseña)."
+                error: "Debe proporcionar al menos un campo a actualizar (usuario, contraseña o rol)."
+            });
+        }
+
+        if (rol && !ROLES_VALIDOS.includes(rol)) {
+            return res.status(400).json({
+                error: `Rol inválido. Debe ser uno de: ${ROLES_VALIDOS.join(", ")}.`
             });
         }
 
         // Verificar si el usuario existe
-        const [rows] = await pool.query("SELECT * FROM usuarios WHERE id = ?", [id]);
+        const [rows] = await pool.query("SELECT id FROM usuarios WHERE id = ?", [id]);
         if (rows.length === 0) {
             return res.status(404).json({
                 error: "Usuario no encontrado"
             });
         }
 
-        // Construir la consulta de actualización dinámicamente
         const fieldsToUpdate = [];
         const values = [];
 
         if (usuario) {
-            // Verificar si el nuevo nombre de usuario ya está tomado por otro usuario
-            const [duplicado] = await pool.query("SELECT * FROM usuarios WHERE usuario = ? AND id != ?", [usuario.trim(), id]);
+            const [duplicado] = await pool.query("SELECT id FROM usuarios WHERE usuario = ? AND id != ?", [usuario.trim(), id]);
             if (duplicado.length > 0) {
                 return res.status(400).json({
                     error: "El nombre de usuario ya está en uso."
@@ -116,11 +134,16 @@ export const actualizarUsuario = async (req, res) => {
         }
 
         if (contrasena) {
+            const hash = await bcrypt.hash(contrasena, 10);
             fieldsToUpdate.push("contraseña = ?");
-            values.push(contrasena);
+            values.push(hash);
         }
 
-        // Agregar ID al final de los parámetros
+        if (rol) {
+            fieldsToUpdate.push("rol = ?");
+            values.push(rol);
+        }
+
         values.push(id);
 
         const sql = `UPDATE usuarios SET ${fieldsToUpdate.join(", ")} WHERE id = ?`;
@@ -143,15 +166,19 @@ export const eliminarUsuario = async (req, res) => {
     try {
         const { id } = req.params;
 
-        // Verificar si el usuario existe
-        const [rows] = await pool.query("SELECT * FROM usuarios WHERE id = ?", [id]);
+        if (req.usuario && Number(id) === Number(req.usuario.id)) {
+            return res.status(400).json({
+                error: "No puedes eliminar tu propia cuenta de administrador mientras estás conectado."
+            });
+        }
+
+        const [rows] = await pool.query("SELECT id FROM usuarios WHERE id = ?", [id]);
         if (rows.length === 0) {
             return res.status(404).json({
                 error: "Usuario no encontrado"
             });
         }
 
-        // Eliminar usuario
         await pool.query("DELETE FROM usuarios WHERE id = ?", [id]);
 
         return res.status(200).json({
@@ -172,34 +199,39 @@ export const reemplazarUsuario = async (req, res) => {
         const { id } = req.params;
         const usuario = req.body.usuario || req.body.username;
         const contrasena = req.body.contraseña || req.body.contrasena || req.body.password;
+        const rol = (req.body.rol || "cliente").trim().toLowerCase();
 
-        // PUT requiere que se envíen obligatoriamente ambos campos
         if (!usuario || !contrasena) {
             return res.status(400).json({
                 error: "El usuario y la contraseña son obligatorios para la actualización completa (PUT)."
             });
         }
 
-        // Verificar si el usuario existe
-        const [rows] = await pool.query("SELECT * FROM usuarios WHERE id = ?", [id]);
+        if (!ROLES_VALIDOS.includes(rol)) {
+            return res.status(400).json({
+                error: `Rol inválido. Debe ser uno de: ${ROLES_VALIDOS.join(", ")}.`
+            });
+        }
+
+        const [rows] = await pool.query("SELECT id FROM usuarios WHERE id = ?", [id]);
         if (rows.length === 0) {
             return res.status(404).json({
                 error: "Usuario no encontrado"
             });
         }
 
-        // Verificar si el nuevo nombre de usuario ya está tomado por otro usuario
-        const [duplicado] = await pool.query("SELECT * FROM usuarios WHERE usuario = ? AND id != ?", [usuario.trim(), id]);
+        const [duplicado] = await pool.query("SELECT id FROM usuarios WHERE usuario = ? AND id != ?", [usuario.trim(), id]);
         if (duplicado.length > 0) {
             return res.status(400).json({
                 error: "El nombre de usuario ya está en uso."
             });
         }
 
-        // Actualizar ambos campos completamente
+        const hash = await bcrypt.hash(contrasena, 10);
+
         await pool.query(
-            "UPDATE usuarios SET usuario = ?, contraseña = ? WHERE id = ?",
-            [usuario.trim(), contrasena, id]
+            "UPDATE usuarios SET usuario = ?, contraseña = ?, rol = ? WHERE id = ?",
+            [usuario.trim(), hash, rol, id]
         );
 
         return res.status(200).json({
