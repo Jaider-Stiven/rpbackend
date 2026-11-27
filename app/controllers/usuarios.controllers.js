@@ -8,7 +8,7 @@ const ROLES_VALIDOS = ["cliente", "cocina", "admin"];
 // ==========================================
 export const obtenerUsuarios = async (req, res) => {
     try {
-        const [rows] = await pool.query("SELECT id, usuario, rol FROM usuarios ORDER BY id DESC");
+        const [rows] = await pool.query("SELECT id, usuario, correo, rol FROM usuarios ORDER BY id DESC");
         return res.status(200).json(rows);
     } catch (error) {
         return res.status(500).json({
@@ -23,7 +23,7 @@ export const obtenerUsuarios = async (req, res) => {
 export const obtenerUsuarioPorId = async (req, res) => {
     try {
         const { id } = req.params;
-        const [rows] = await pool.query("SELECT id, usuario, rol FROM usuarios WHERE id = ?", [id]);
+        const [rows] = await pool.query("SELECT id, usuario, correo, rol FROM usuarios WHERE id = ?", [id]);
         
         if (rows.length === 0) {
             return res.status(404).json({

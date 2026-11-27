@@ -1,16 +1,14 @@
 import { pool } from "../config/db/basedatos.js";
+import { getTarifasConfig } from "./finanzas.controllers.js";
+
+const METODOS_PAGO_VALIDOS = ["Efectivo", "Tarjeta", "Nequi / Transferencia"];
 
 // ==========================================
-// 1. POST: CREAR UN PEDIDO (cliente)
+// 1. POST: CREAR UN PEDIDO (cliente - RF14, RF15, RF32, RF37)
 // ==========================================
-/**
- * Crea un nuevo pedido con sus ítems.
- * POST /api/pedidos
- * Body: { items: [{ nombre, precio, cantidad }] }
- */
 export const crearPedido = async (req, res) => {
     try {
-        const { items } = req.body;
+        const { items, metodo_pago } = req.body;
         const clienteId = req.usuario.id;
         const clienteNombre = req.usuario.usuario;
 
@@ -18,18 +16,24 @@ export const crearPedido = async (req, res) => {
             return res.status(400).json({ error: "El pedido debe tener al menos un ítem." });
         }
 
-        // Calcular total
-        const total = items.reduce((acc, item) => acc + (item.precio * item.cantidad), 0);
+        const metodoFinal = METODOS_PAGO_VALIDOS.includes(metodo_pago)
+            ? metodo_pago
+            : "Efectivo";
 
-        // Insertar pedido
+        const tarifas = await getTarifasConfig();
+        const subtotal = items.reduce((acc, item) => acc + (Number(item.precio) * Number(item.cantidad)), 0);
+        const costoEnvio = subtotal >= tarifas.minimo_envio_gratis ? 0 : tarifas.tarifa_envio;
+        const total = subtotal + costoEnvio;
+        const estadoPago = metodoFinal === "Efectivo" ? "Pendiente" : "Pagado";
+
         const [result] = await pool.query(
-            "INSERT INTO pedidos (cliente_id, cliente_nombre, total, estado) VALUES (?, ?, ?, 'Pendiente')",
-            [clienteId, clienteNombre, total]
+            `INSERT INTO pedidos (cliente_id, cliente_nombre, subtotal, costo_envio, total, metodo_pago, estado_pago, estado)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'Pendiente')`,
+            [clienteId, clienteNombre, subtotal, costoEnvio, total, metodoFinal, estadoPago]
         );
 
         const pedidoId = result.insertId;
 
-        // Insertar ítems del pedido
         for (const item of items) {
             await pool.query(
                 "INSERT INTO pedido_items (pedido_id, nombre, precio, cantidad) VALUES (?, ?, ?, ?)",
@@ -40,30 +44,27 @@ export const crearPedido = async (req, res) => {
         return res.status(201).json({
             mensaje: "Pedido creado exitosamente",
             pedidoId,
-            estado: "Pendiente",
-            total
+            subtotal,
+            costo_envio: costoEnvio,
+            total,
+            metodo_pago: metodoFinal,
+            estado_pago: estadoPago,
+            estado: "Pendiente"
         });
-
     } catch (error) {
         return res.status(500).json({ error: "Error al crear pedido: " + error.message });
     }
 };
 
 // ==========================================
-// 2. GET: OBTENER TODOS LOS PEDIDOS (cocina/admin)
+// 2. GET: OBTENER TODOS LOS PEDIDOS (cocina/admin - RF19, RF20, RF30)
 // ==========================================
-/**
- * Devuelve todos los pedidos con sus ítems para el panel de cocina.
- * GET /api/pedidos
- */
 export const obtenerPedidos = async (req, res) => {
     try {
-        // Traer pedidos
         const [pedidos] = await pool.query(
             "SELECT * FROM pedidos ORDER BY fecha_creacion DESC"
         );
 
-        // Para cada pedido, traer sus ítems
         for (const pedido of pedidos) {
             const [items] = await pool.query(
                 "SELECT nombre, precio, cantidad FROM pedido_items WHERE pedido_id = ?",
@@ -73,19 +74,14 @@ export const obtenerPedidos = async (req, res) => {
         }
 
         return res.status(200).json(pedidos);
-
     } catch (error) {
         return res.status(500).json({ error: "Error al obtener pedidos: " + error.message });
     }
 };
 
 // ==========================================
-// 3. GET: PEDIDOS DEL CLIENTE AUTENTICADO
+// 3. GET: PEDIDOS DEL CLIENTE AUTENTICADO (RF17, RF33)
 // ==========================================
-/**
- * Devuelve solo los pedidos del cliente que hace la petición.
- * GET /api/pedidos/mis-pedidos
- */
 export const obtenerMisPedidos = async (req, res) => {
     try {
         const clienteId = req.usuario.id;
@@ -103,20 +99,14 @@ export const obtenerMisPedidos = async (req, res) => {
         }
 
         return res.status(200).json(pedidos);
-
     } catch (error) {
         return res.status(500).json({ error: "Error al obtener tus pedidos: " + error.message });
     }
 };
 
 // ==========================================
-// 4. PUT: ACTUALIZAR ESTADO DE UN PEDIDO (cocina/admin)
+// 4. PUT: ACTUALIZAR ESTADO DE UN PEDIDO (cocina/admin - RF21-RF23, RF31)
 // ==========================================
-/**
- * Cambia el estado de un pedido.
- * PUT /api/pedidos/:id/estado
- * Body: { estado: "Cocinando" | "Enviado" | "Entregado" }
- */
 export const actualizarEstadoPedido = async (req, res) => {
     try {
         const { id } = req.params;
@@ -134,25 +124,27 @@ export const actualizarEstadoPedido = async (req, res) => {
             return res.status(404).json({ error: "Pedido no encontrado." });
         }
 
-        await pool.query("UPDATE pedidos SET estado = ? WHERE id = ?", [estado, id]);
+        if (estado === "Entregado") {
+            await pool.query(
+                "UPDATE pedidos SET estado = ?, estado_pago = 'Pagado' WHERE id = ?",
+                [estado, id]
+            );
+        } else {
+            await pool.query("UPDATE pedidos SET estado = ? WHERE id = ?", [estado, id]);
+        }
 
         return res.status(200).json({
             mensaje: `Estado del pedido #${id} actualizado a "${estado}"`,
             estado
         });
-
     } catch (error) {
         return res.status(500).json({ error: "Error al actualizar estado: " + error.message });
     }
 };
 
 // ==========================================
-// 5. DELETE: ELIMINAR UN PEDIDO (admin)
+// 5. DELETE: ELIMINAR UN PEDIDO (admin - RF31)
 // ==========================================
-/**
- * Elimina un pedido por ID (solo administrador).
- * DELETE /api/pedidos/:id
- */
 export const eliminarPedido = async (req, res) => {
     try {
         const { id } = req.params;

@@ -27,6 +27,13 @@ const config = {
     jwt: {
         secret: process.env.JWT_SECRET || "secreto_super_seguro_foodexpress",
         expiresIn: process.env.JWT_EXPIRES_IN || "2h"
+    },
+    googleClientId: process.env.GOOGLE_CLIENT_ID || "",
+    smtp: {
+        host: process.env.SMTP_HOST || "smtp.gmail.com",
+        port: Number(process.env.SMTP_PORT || 465),
+        user: process.env.SMTP_USER || "",
+        pass: process.env.SMTP_PASS || ""
     }
 };
 
